@@ -2,11 +2,44 @@ import { Router } from "express";
 import { TrackService, UploadError, MAX_TRACK_SIZE, isAllowedMime } from "../service/tracks.js";
 import type { UploadTrackQuery } from "../service/tracks.js";
 
+const HASH_PATTERN = /^[0-9a-f]{64}$/;
+
 export function createTrackRouter(trackService: TrackService) {
     const router = Router();
     router.get("/", (req, res) => {
         const tracks = trackService.listTracks();
         res.json(tracks);
+    });
+    router.get("/:hash/stream", (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        const resolved = trackService.resolveTrackFile(hash);
+        if (!resolved) {
+            res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        // 文件无扩展名，send 无法按扩展名推断 MIME，需显式用入库时的 mime_type；
+        // 存储目录为点前缀（开发 .data / 生产 ~/.neapu-music），send 默认 dotfiles:'ignore' 会 404
+        res.sendFile(resolved.filePath, {
+            headers: { "Content-Type": resolved.track.mime_type },
+            dotfiles: "allow",
+        });
+    });
+    router.get("/:hash", (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        const track = trackService.getTrack(hash);
+        if (!track) {
+            res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        res.json(track);
     });
     router.post("/", async (req, res) => {
         const mime = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
@@ -43,10 +76,15 @@ export function createTrackRouter(trackService: TrackService) {
     return router;
 }
 
+function paramHash(req: { params: Record<string, string> }): string | undefined {
+    const hash = (req.params.hash ?? "").toLowerCase();
+    return HASH_PATTERN.test(hash) ? hash : undefined;
+}
+
 function parseUploadQuery(query: unknown): UploadTrackQuery {
     const q = (query ?? {}) as Record<string, unknown>;
     const hash = typeof q.hash === "string" ? q.hash.trim().toLowerCase() : "";
-    if (!/^[0-9a-f]{64}$/.test(hash)) {
+    if (!HASH_PATTERN.test(hash)) {
         throw new UploadError(400, "query.hash is required and must be a sha-256 hex digest (64 hex chars)");
     }
     const title = requiredString(q.title, "title");

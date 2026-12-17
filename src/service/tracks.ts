@@ -82,7 +82,7 @@ export class TrackService {
         query: UploadTrackQuery
     ): Promise<{ track: TrackInfo; existing: boolean }> {
         const hash = query.hash.toLowerCase();
-        const found = this.findByHash(hash);
+        const found = this.getTrack(hash);
         if (found) {
             return { track: found, existing: true };
         }
@@ -141,7 +141,7 @@ export class TrackService {
                     new Date().toISOString()
                 );
 
-            const track = this.findByHash(hash);
+            const track = this.getTrack(hash);
             if (!track) {
                 throw new Error(`Track ${hash} not found after insert`);
             }
@@ -151,8 +151,16 @@ export class TrackService {
         }
     }
 
-    private findByHash(hash: string): TrackInfo | undefined {
+    getTrack(hash: string): TrackInfo | undefined {
         const row = this.db.prepare(`SELECT * FROM tracks WHERE hash = ?`).get(hash);
         return row as unknown as TrackInfo | undefined;
+    }
+
+    resolveTrackFile(hash: string): { track: TrackInfo; filePath: string } | undefined {
+        const track = this.getTrack(hash);
+        if (!track) return undefined;
+        const filePath = path.join(this.storagePath, hash);
+        if (!fs.existsSync(filePath)) return undefined;
+        return { track, filePath };
     }
 }

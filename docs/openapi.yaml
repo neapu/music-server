@@ -1,0 +1,358 @@
+openapi: 3.1.0
+info:
+  title: neapu-music-server API
+  version: 1.0.0
+  description: |
+    个人音乐库服务。音频文件以内容 SHA-256 为名存储（内容寻址，无扩展名），
+    曲目记录以 hash 为主键；同一文件重复上传时幂等返回已有记录。
+
+    所有路径前缀为 `/api/v1`。
+servers:
+  - url: http://127.0.0.1:6782
+    description: 本地开发（默认端口 6782，可用 PORT 环境变量修改）
+
+tags:
+  - name: Health
+    description: 服务状态
+  - name: Tracks
+    description: 曲目管理与音频流
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: 健康检查
+      operationId: getHealth
+      responses:
+        '200':
+          description: 服务运行中
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, uptime, timestamp]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  uptime:
+                    type: number
+                    description: 进程已运行秒数
+                  timestamp:
+                    type: string
+                    format: date-time
+              example:
+                status: ok
+                uptime: 5.675
+                timestamp: '2026-12-17T21:39:08.242Z'
+
+  /api/v1/tracks:
+    get:
+      tags: [Tracks]
+      summary: 曲目列表
+      operationId: listTracks
+      responses:
+        '200':
+          description: 全部曲目，按入库顺序
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Track'
+              example:
+                - hash: 5d9ed1157720bec2049c856566a8f4908da5cd7264b7c973206a707ede980abb
+                  title: Test Song
+                  artist: Tester
+                  album: null
+                  duration: 300
+                  bitrate: 998
+                  mime_type: audio/x-flac
+                  lyrics: null
+                  cover_hash: null
+                  created_at: '2026-12-17T23:16:41.436Z'
+
+    post:
+      tags: [Tracks]
+      summary: 上传音频
+      operationId: uploadTrack
+      description: |
+        请求体为**原始音频字节流**（非 multipart/form-data）。
+        元数据通过 URL query 传递，文件格式由 `Content-Type` 头声明。
+
+        服务端**边接收边计算 SHA-256**，接收完毕后与 query 中的 `hash` 比对：
+        - 一致：以该 hash 命名落盘并入库，返回 `201`
+        - 不一致：丢弃数据，返回 `400`，存储目录不留残留
+
+        限制与幂等：
+        - 单文件上限 1 GiB（`Content-Length` 预检与流式接收计数双重校验）
+        - 同 hash 记录已存在时**不接收请求体**，直接返回 `200` 与已有记录（客户端重传安全）
+      parameters:
+        - $ref: '#/components/parameters/UploadHash'
+        - name: title
+          in: query
+          required: true
+          description: 曲目标题（不可为空白）
+          schema:
+            type: string
+            minLength: 1
+        - name: artist
+          in: query
+          description: 艺术家，允许为空或省略（存空字符串）
+          schema:
+            type: string
+            default: ''
+        - name: album
+          in: query
+          description: 专辑，可省略（存 null）
+          schema:
+            type: string
+        - name: duration
+          in: query
+          required: true
+          description: 时长（秒）
+          schema:
+            type: number
+            minimum: 0
+        - name: bitrate
+          in: query
+          required: true
+          description: 比特率（kbps）
+          schema:
+            type: number
+            minimum: 0
+      requestBody:
+        required: true
+        description: 原始音频字节流，最大 1 GiB（1073741824 字节）
+        content:
+          audio/mpeg: &binaryBody
+            schema:
+              $ref: '#/components/schemas/BinaryStream'
+          audio/mp3: *binaryBody
+          audio/flac: *binaryBody
+          audio/x-flac: *binaryBody
+          audio/mp4: *binaryBody
+          audio/m4a: *binaryBody
+          audio/x-m4a: *binaryBody
+          audio/aac: *binaryBody
+          audio/ogg: *binaryBody
+          application/ogg: *binaryBody
+          audio/vorbis: *binaryBody
+          audio/opus: *binaryBody
+          audio/wav: *binaryBody
+          audio/x-wav: *binaryBody
+          audio/wave: *binaryBody
+          audio/vnd.wave: *binaryBody
+          audio/x-ms-wma: *binaryBody
+          audio/x-ape: *binaryBody
+          audio/aiff: *binaryBody
+          audio/x-aiff: *binaryBody
+          audio/webm: *binaryBody
+      responses:
+        '201':
+          description: 上传成功，返回新建曲目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Track'
+        '200':
+          description: 同 hash 曲目已存在，幂等返回已有记录（未重新落盘）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Track'
+        '400':
+          description: 文件内容与 hash 不符；或 query 参数缺失 / 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                hashMismatch:
+                  value:
+                    error: 'Hash mismatch: expected <expected>, but received <actual>'
+                missingTitle:
+                  value:
+                    error: query.title is required
+        '413':
+          description: 文件超过 1 GiB（预检或在接收满 1 GiB 时中止）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track exceeds the 1GB size limit
+        '415':
+          description: Content-Type 缺失或不在支持列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'Unsupported media type: text/plain'
+
+  /api/v1/tracks/{hash}:
+    parameters:
+      - $ref: '#/components/parameters/PathHash'
+    get:
+      tags: [Tracks]
+      summary: 曲目详情
+      operationId: getTrack
+      responses:
+        '200':
+          description: 曲目信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Track'
+        '400':
+          description: hash 格式非法（须为 64 位十六进制）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: hash must be a sha-256 hex digest (64 hex chars)
+        '404':
+          description: 曲目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track not found
+
+  /api/v1/tracks/{hash}/stream:
+    parameters:
+      - $ref: '#/components/parameters/PathHash'
+    get:
+      tags: [Tracks]
+      summary: 音频流
+      operationId: streamTrack
+      description: |
+        以流方式输出音频文件本体（服务端管道读取，不整载内存）。
+
+        - `Content-Type` 为该曲目入库时的 MIME（文件按内容寻址存储、无扩展名）
+        - 支持 `Range: bytes=…` 分段请求：返回 `206` 与 `Content-Range`，可用于播放器拖动进度
+        - 自动携带 `Content-Length`、`Accept-Ranges: bytes`、`ETag`、`Last-Modified`
+        - HEAD 请求等价生效（仅响应头，无 body）
+      responses:
+        '200':
+          description: 完整音频流（响应 Content-Type 为入库时的 MIME）
+          headers:
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+          content:
+            audio/*:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Range 分段内容
+          headers:
+            Content-Range:
+              schema:
+                type: string
+              example: bytes 0-99/10000
+          content:
+            audio/*:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 曲目不存在，或记录存在但存储文件丢失
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track not found
+
+components:
+  parameters:
+    UploadHash:
+      name: hash
+      in: query
+      required: true
+      description: 客户端预计算的文件 SHA-256（十六进制），用于完整性校验、存储命名与幂等去重
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      example: 5d9ed1157720bec2049c856566a8f4908da5cd7264b7c973206a707ede980abb
+    PathHash:
+      name: hash
+      in: path
+      required: true
+      description: 曲目内容 SHA-256（十六进制）
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      example: 5d9ed1157720bec2049c856566a8f4908da5cd7264b7c973206a707ede980abb
+
+  schemas:
+    BinaryStream:
+      type: string
+      format: binary
+      description: 原始音频字节流
+      maxLength: 1073741824
+
+    Track:
+      type: object
+      required:
+        - hash
+        - title
+        - artist
+        - album
+        - duration
+        - bitrate
+        - mime_type
+        - lyrics
+        - cover_hash
+        - created_at
+      properties:
+        hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 内容 SHA-256；同时是曲目主键与存储文件名
+        title:
+          type: string
+        artist:
+          type: string
+          description: 允许为空字符串
+        album:
+          type: [string, 'null']
+        duration:
+          type: number
+          description: 时长（秒）
+        bitrate:
+          type: number
+          description: 比特率（kbps）
+        mime_type:
+          type: string
+          description: 上传时声明的音频 MIME
+        lyrics:
+          type: [string, 'null']
+          description: 预留字段，当前接口无写入入口，恒为 null
+        cover_hash:
+          type: [string, 'null']
+          description: 预留字段，指向 covers 表封面的内容哈希，当前接口无写入入口，恒为 null
+        created_at:
+          type: string
+          format: date-time
+          description: 入库时间（UTC ISO 8601）
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: 人类可读的错误说明
