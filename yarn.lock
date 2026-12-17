@@ -978,9 +978,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"music-server@workspace:.":
+"neapu-music-server@workspace:.":
   version: 0.0.0-use.local
-  resolution: "music-server@workspace:."
+  resolution: "neapu-music-server@workspace:."
   dependencies:
     "@types/express": "npm:^5"
     dotenv: "npm:^18.0.10"

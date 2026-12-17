@@ -51,13 +51,16 @@ function parseUploadQuery(query: unknown): UploadTrackQuery {
     }
     const title = requiredString(q.title, "title");
     const artist = optionalString(q.artist) ?? "";
+    const album = optionalString(q.album);
+    const duration = requiredNumber(q.duration, "duration");
+    const bitrate = requiredNumber(q.bitrate, "bitrate");
     return {
         hash,
         title,
         artist,
-        album: optionalString(q.album),
-        duration: requiredNumber(q.duration, "duration"),
-        bitrate: requiredNumber(q.bitrate, "bitrate"),
+        album,
+        duration,
+        bitrate,
     };
 }
 
