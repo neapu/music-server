@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { healthMsg } from "../server/health.js";
+import { healthMsg } from "../service/health.js";
 
 export function createHealthRouter() {
     const router = Router();
