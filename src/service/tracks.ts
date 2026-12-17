@@ -1,13 +1,19 @@
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { DatabaseSync } from "node:sqlite";
 import type { Readable } from "node:stream";
+import { env } from "../env.js";
 
 export interface TrackInfo {
     hash: string;
     title: string;
     artist: string;
     album?: string;
-    duration?: number;
-    bitrate?: number;
+    duration: number;
+    bitrate: number;
     mime_type: string;
     lyrics?: string;
     cover_hash?: string;
@@ -19,13 +25,50 @@ export interface UploadTrackQuery {
     title: string;
     artist: string;
     album?: string;
-    duration?: number;
-    bitrate?: number;
+    duration: number;
+    bitrate: number;
+}
+
+export const MAX_TRACK_SIZE = 1024 ** 3;
+
+const ALLOWED_MIME_TYPES = new Set([
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/flac",
+    "audio/x-flac",
+    "audio/mp4",
+    "audio/m4a",
+    "audio/x-m4a",
+    "audio/aac",
+    "audio/ogg",
+    "application/ogg",
+    "audio/vorbis",
+    "audio/opus",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/wave",
+    "audio/vnd.wave",
+    "audio/x-ms-wma",
+    "audio/x-ape",
+    "audio/aiff",
+    "audio/x-aiff",
+    "audio/webm",
+]);
+
+export function isAllowedMime(mime: string): boolean {
+    return ALLOWED_MIME_TYPES.has(mime);
+}
+
+export class UploadError extends Error {
+    constructor(readonly statusCode: number, message: string) {
+        super(message);
+    }
 }
 
 export class TrackService {
     constructor(
-        private readonly db: DatabaseSync
+        private readonly db: DatabaseSync,
+        private readonly storagePath: string = env.MUSIC_STORAGE_PATH
     ) {}
 
     listTracks(): TrackInfo[] {
@@ -33,7 +76,83 @@ export class TrackService {
         return rows as unknown as TrackInfo[];
     }
 
-    uploadTrack(stream: Readable, mime: string, query: UploadTrackQuery) {
-        // Implementation goes here
+    async uploadTrack(
+        stream: Readable,
+        mime: string,
+        query: UploadTrackQuery
+    ): Promise<{ track: TrackInfo; existing: boolean }> {
+        const hash = query.hash.toLowerCase();
+        const found = this.findByHash(hash);
+        if (found) {
+            return { track: found, existing: true };
+        }
+
+        fs.mkdirSync(this.storagePath, { recursive: true });
+
+        const tempPath = path.join(this.storagePath, `.incoming-${Date.now()}-${randomBytes(6).toString("hex")}`);
+        const sha = createHash("sha256");
+        let received = 0;
+        const counter = new Transform({
+            transform(chunk, _encoding, callback) {
+                received += chunk.length;
+                sha.update(chunk);
+                if (received > MAX_TRACK_SIZE) {
+                    callback(new UploadError(413, "Track exceeds the 1GB size limit"));
+                    return;
+                }
+                callback(null, chunk);
+            },
+        });
+
+        try {
+            await pipeline(stream, counter, fs.createWriteStream(tempPath));
+
+            const actualHash = sha.digest("hex");
+            if (actualHash !== hash) {
+                throw new UploadError(400, `Hash mismatch: expected ${hash}, but received ${actualHash}`);
+            }
+
+            const targetPath = path.join(this.storagePath, hash);
+            if (fs.existsSync(targetPath)) {
+                // 同内容文件已存在（如入库失败留下的孤儿文件），直接复用
+                fs.rmSync(tempPath, { force: true });
+            } else {
+                try {
+                    fs.renameSync(tempPath, targetPath);
+                } catch {
+                    // Windows 上 rename 不覆盖已存在文件；并发上传同一 hash 时复用先到者
+                    fs.rmSync(tempPath, { force: true });
+                }
+            }
+
+            const result = this.db
+                .prepare(
+                    `INSERT OR IGNORE INTO tracks (hash, title, artist, album, duration, bitrate, mime_type, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+                )
+                .run(
+                    hash,
+                    query.title,
+                    query.artist,
+                    query.album ?? null,
+                    query.duration,
+                    query.bitrate,
+                    mime.toLowerCase(),
+                    new Date().toISOString()
+                );
+
+            const track = this.findByHash(hash);
+            if (!track) {
+                throw new Error(`Track ${hash} not found after insert`);
+            }
+            return { track, existing: Number(result.changes) === 0 };
+        } finally {
+            fs.rmSync(tempPath, { force: true });
+        }
+    }
+
+    private findByHash(hash: string): TrackInfo | undefined {
+        const row = this.db.prepare(`SELECT * FROM tracks WHERE hash = ?`).get(hash);
+        return row as unknown as TrackInfo | undefined;
     }
 }

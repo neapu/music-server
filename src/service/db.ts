@@ -14,12 +14,12 @@ function createTables(db: DatabaseSync) {
 
     db.exec(`
         CREATE TABLE IF NOT EXISTS tracks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            hash TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             artist TEXT NOT NULL,
             album TEXT,
-            duration REAL,
-            bitrate INTEGER,
+            duration REAL NOT NULL,
+            bitrate INTEGER NOT NULL,
             mime_type TEXT NOT NULL,
             lyrics TEXT,
             cover_hash TEXT REFERENCES covers(hash) ON DELETE SET NULL,

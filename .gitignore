@@ -15,3 +15,9 @@ node_modules
 
 #!.yarn/cache
 .pnp.*
+
+# 开发环境的本地数据（数据库与音乐文件）
+.data
+
+# zcode
+.zcode
