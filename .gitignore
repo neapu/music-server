@@ -19,5 +19,8 @@ node_modules
 # 开发环境的本地数据（数据库与音乐文件）
 .data
 
+# 编译产物
+dist
+
 # zcode
 .zcode

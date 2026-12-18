@@ -4,7 +4,7 @@ import os from 'node:os';
 
 // 开发环境数据放项目目录，生产环境（NODE_ENV=production）放用户目录
 const dataDir = process.env.NODE_ENV === 'production'
-    ? path.join(os.homedir(), '.neapu-music')
+    ? path.join(os.homedir(), '.neapu-music', 'server')
     : path.resolve('.data');
 
 export const env = {
