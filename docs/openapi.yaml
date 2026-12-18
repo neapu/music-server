@@ -16,6 +16,8 @@ tags:
     description: 服务状态
   - name: Tracks
     description: 曲目管理与音频流
+  - name: Covers
+    description: 封面管理
 
 paths:
   /api/v1/health:
@@ -226,12 +228,13 @@ paths:
       summary: 修改曲目元数据
       operationId: updateTrack
       description: |
-        仅允许修改 `title` / `artist` / `album` 三个字段；音频内容不可变，
+        仅允许修改 `title` / `artist` / `album` / `cover_hash`；音频内容不可变，
         hash 与存储文件保持不变。
 
         - 只更新请求体中出现的字段（部分更新）
         - `title` 不可为空白；`artist` 允许空字符串（空白会被 trim）；
-          `album` 传 `null` 或空白字符串表示清空专辑
+          `album` 传 `null` 或空白字符串表示清空专辑；
+          `cover_hash` 传 `null` 表示解绑封面，传已上传封面的 hash 表示绑定
         - 空 JSON 对象（无可更新字段）返回 400；未知字段被忽略
       requestBody:
         required: true
@@ -306,6 +309,118 @@ paths:
               example:
                 error: Track not found
 
+  /api/v1/tracks/{hash}/lyrics:
+    parameters:
+      - $ref: '#/components/parameters/PathHash'
+    put:
+      tags: [Tracks]
+      summary: 上传/覆盖歌词
+      operationId: putLyrics
+      description: |
+        请求体为 **UTF-8 歌词文本**（如 LRC，非 multipart），按 UTF-8 解码存入曲目记录，幂等覆盖。
+        歌词为单曲独占：随曲目删除而消失。
+
+        - 非空、上限 1 MiB
+        - 响应为更新后的曲目信息（**不含歌词全文**，歌词仅通过 GET 此路径获取）
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+              maxLength: 1048576
+            example: |
+              [ti:Song]
+              [00:01.00]First line
+              [00:02.50]Second line
+      responses:
+        '200':
+          description: 已保存，返回更新后的曲目（不含歌词全文）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Track'
+        '400':
+          description: hash 格式非法 / 请求体为空
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                emptyBody:
+                  value:
+                    error: lyrics must not be empty
+        '413':
+          description: 超过 1 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Lyrics exceed the 1MB size limit
+        '404':
+          description: 曲目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track not found
+    get:
+      tags: [Tracks]
+      summary: 获取歌词
+      operationId: getLyrics
+      responses:
+        '200':
+          description: 歌词全文（UTF-8）
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                const: text/plain; charset=utf-8
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                [ti:Song]
+                [00:01.00]First line
+        '400':
+          description: hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 曲目不存在或未设置歌词
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Lyrics not found
+    delete:
+      tags: [Tracks]
+      summary: 删除歌词
+      operationId: deleteLyrics
+      responses:
+        '204':
+          description: 删除成功（无响应体）
+        '400':
+          description: hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 曲目不存在或本来无歌词
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Lyrics not found
+
   /api/v1/tracks/{hash}/stream:
     parameters:
       - $ref: '#/components/parameters/PathHash'
@@ -360,6 +475,136 @@ paths:
               example:
                 error: Track not found
 
+  /api/v1/covers:
+    post:
+      tags: [Covers]
+      summary: 上传封面
+      operationId: uploadCover
+      description: |
+        与曲目上传同构：请求体为**原始图片字节流**，格式由 `Content-Type` 声明（图片白名单），
+        服务端边接收边计算 SHA-256 并与 query 中的 `hash` 比对。
+
+        - 单文件上限 10 MiB（`Content-Length` 预检 + 流式计数兜底）
+        - 同 hash 已存在时幂等返回 `200` 与已有封面
+      parameters:
+        - $ref: '#/components/parameters/UploadHash'
+      requestBody:
+        required: true
+        description: 原始图片字节流，最大 10 MiB
+        content:
+          image/jpeg: &imageBody
+            schema:
+              $ref: '#/components/schemas/BinaryImage'
+          image/png: *imageBody
+          image/webp: *imageBody
+          image/gif: *imageBody
+          image/bmp: *imageBody
+          image/avif: *imageBody
+      responses:
+        '201':
+          description: 上传成功，返回新建封面
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cover'
+        '200':
+          description: 同 hash 封面已存在，幂等返回已有封面
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cover'
+        '400':
+          description: 文件内容与 hash 不符；或 query.hash 缺失 / 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: 超过 10 MiB
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Cover exceeds the 10MB size limit
+        '415':
+          description: Content-Type 缺失或不在图片白名单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'Unsupported media type: image/svg+xml'
+
+  /api/v1/covers/{hash}:
+    parameters:
+      - $ref: '#/components/parameters/CoverHash'
+    get:
+      tags: [Covers]
+      summary: 下载封面
+      operationId: getCover
+      description: |
+        流式输出封面文件。`Content-Type` 为入库时的图片 MIME；
+        支持 `Range` 分段（`206`）；自动携带 `Content-Length`、`ETag`、`Last-Modified`；HEAD 等价生效。
+      responses:
+        '200':
+          description: 完整封面
+          headers:
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Range 分段内容
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 封面不存在，或记录存在但存储文件丢失
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Cover not found
+    delete:
+      tags: [Covers]
+      summary: 删除封面
+      operationId: deleteCover
+      description: |
+        删除封面记录并**同时删除对应的存储文件**。
+        引用该封面的曲目 `cover_hash` 由外键 `ON DELETE SET NULL` 自动置空。
+      responses:
+        '204':
+          description: 删除成功（无响应体）
+        '400':
+          description: hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 封面不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Cover not found
+
 components:
   parameters:
     UploadHash:
@@ -380,6 +625,15 @@ components:
         type: string
         pattern: '^[0-9a-f]{64}$'
       example: 5d9ed1157720bec2049c856566a8f4908da5cd7264b7c973206a707ede980abb
+    CoverHash:
+      name: hash
+      in: path
+      required: true
+      description: 封面内容 SHA-256（十六进制）
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
+      example: f5ef1a770fe501f22eb37b80d2da68be3600ba2500cbb10e7dfdc0279eec0688
 
   schemas:
     BinaryStream:
@@ -387,6 +641,12 @@ components:
       format: binary
       description: 原始音频字节流
       maxLength: 1073741824
+
+    BinaryImage:
+      type: string
+      format: binary
+      description: 原始图片字节流
+      maxLength: 10485760
 
     Track:
       type: object
@@ -398,7 +658,6 @@ components:
         - duration
         - bitrate
         - mime_type
-        - lyrics
         - cover_hash
         - created_at
       properties:
@@ -422,12 +681,9 @@ components:
         mime_type:
           type: string
           description: 上传时声明的音频 MIME
-        lyrics:
-          type: [string, 'null']
-          description: 预留字段，当前接口无写入入口，恒为 null
         cover_hash:
           type: [string, 'null']
-          description: 预留字段，指向 covers 表封面的内容哈希，当前接口无写入入口，恒为 null
+          description: 绑定的封面内容 hash；通过 PATCH 绑定/解绑（null），删除封面时自动置 null
         created_at:
           type: string
           format: date-time
@@ -435,7 +691,7 @@ components:
 
     TrackPatch:
       type: object
-      description: 只包含需要修改的字段；仅 title / artist / album 生效，未知字段被忽略
+      description: 只包含需要修改的字段；仅 title / artist / album / cover_hash 生效，未知字段被忽略
       minProperties: 1
       properties:
         title:
@@ -448,7 +704,26 @@ components:
         album:
           type: [string, 'null']
           description: null 或空白字符串表示清空专辑
+        cover_hash:
+          type: [string, 'null']
+          description: 绑定封面（须为已上传封面的 64 位 hex hash）；null 表示解绑
       additionalProperties: true
+
+    Cover:
+      type: object
+      required: [hash, mime_type, created_at]
+      properties:
+        hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: 封面内容 SHA-256；主键兼存储文件名
+        mime_type:
+          type: string
+          description: 上传时声明的图片 MIME
+        created_at:
+          type: string
+          format: date-time
+          description: 入库时间（UTC ISO 8601）
 
     Error:
       type: object

@@ -1,11 +1,9 @@
-import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import type { DatabaseSync } from "node:sqlite";
 import type { Readable } from "node:stream";
 import { env } from "../env.js";
+import { UploadError, receiveHashedFile } from "./storage.js";
 
 export interface TrackInfo {
     hash: string;
@@ -15,7 +13,6 @@ export interface TrackInfo {
     duration: number;
     bitrate: number;
     mime_type: string;
-    lyrics?: string;
     cover_hash?: string;
     created_at: string;
 }
@@ -30,6 +27,12 @@ export interface UploadTrackQuery {
 }
 
 export const MAX_TRACK_SIZE = 1024 ** 3;
+const TRACK_TOO_LARGE_MESSAGE = "Track exceeds the 1GB size limit";
+
+export const MAX_LYRICS_SIZE = 1024 * 1024;
+
+// TrackInfo 不含歌词：歌词全文仅通过 /:hash/lyrics 接口读写
+const TRACK_COLUMNS = "hash, title, artist, album, duration, bitrate, mime_type, cover_hash, created_at";
 
 const ALLOWED_MIME_TYPES = new Set([
     "audio/mpeg",
@@ -59,12 +62,6 @@ export function isAllowedMime(mime: string): boolean {
     return ALLOWED_MIME_TYPES.has(mime);
 }
 
-export class UploadError extends Error {
-    constructor(readonly statusCode: number, message: string) {
-        super(message);
-    }
-}
-
 export class TrackService {
     constructor(
         private readonly db: DatabaseSync,
@@ -72,7 +69,7 @@ export class TrackService {
     ) {}
 
     listTracks(): TrackInfo[] {
-        const rows = this.db.prepare(`SELECT * FROM tracks`).all();
+        const rows = this.db.prepare(`SELECT ${TRACK_COLUMNS} FROM tracks`).all();
         return rows as unknown as TrackInfo[];
     }
 
@@ -87,78 +84,66 @@ export class TrackService {
             return { track: found, existing: true };
         }
 
-        fs.mkdirSync(this.storagePath, { recursive: true });
-
-        const tempPath = path.join(this.storagePath, `.incoming-${Date.now()}-${randomBytes(6).toString("hex")}`);
-        const sha = createHash("sha256");
-        let received = 0;
-        const counter = new Transform({
-            transform(chunk, _encoding, callback) {
-                received += chunk.length;
-                sha.update(chunk);
-                if (received > MAX_TRACK_SIZE) {
-                    callback(new UploadError(413, "Track exceeds the 1GB size limit"));
-                    return;
-                }
-                callback(null, chunk);
-            },
+        await receiveHashedFile(stream, {
+            expectedHash: hash,
+            storagePath: this.storagePath,
+            maxSize: MAX_TRACK_SIZE,
+            tooLargeMessage: TRACK_TOO_LARGE_MESSAGE,
         });
 
-        try {
-            await pipeline(stream, counter, fs.createWriteStream(tempPath));
+        const result = this.db
+            .prepare(
+                `INSERT OR IGNORE INTO tracks (hash, title, artist, album, duration, bitrate, mime_type, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+                hash,
+                query.title,
+                query.artist,
+                query.album ?? null,
+                query.duration,
+                query.bitrate,
+                mime.toLowerCase(),
+                new Date().toISOString()
+            );
 
-            const actualHash = sha.digest("hex");
-            if (actualHash !== hash) {
-                throw new UploadError(400, `Hash mismatch: expected ${hash}, but received ${actualHash}`);
-            }
-
-            const targetPath = path.join(this.storagePath, hash);
-            if (fs.existsSync(targetPath)) {
-                // 同内容文件已存在（如入库失败留下的孤儿文件），直接复用
-                fs.rmSync(tempPath, { force: true });
-            } else {
-                try {
-                    fs.renameSync(tempPath, targetPath);
-                } catch {
-                    // Windows 上 rename 不覆盖已存在文件；并发上传同一 hash 时复用先到者
-                    fs.rmSync(tempPath, { force: true });
-                }
-            }
-
-            const result = this.db
-                .prepare(
-                    `INSERT OR IGNORE INTO tracks (hash, title, artist, album, duration, bitrate, mime_type, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-                )
-                .run(
-                    hash,
-                    query.title,
-                    query.artist,
-                    query.album ?? null,
-                    query.duration,
-                    query.bitrate,
-                    mime.toLowerCase(),
-                    new Date().toISOString()
-                );
-
-            const track = this.getTrack(hash);
-            if (!track) {
-                throw new Error(`Track ${hash} not found after insert`);
-            }
-            return { track, existing: Number(result.changes) === 0 };
-        } finally {
-            fs.rmSync(tempPath, { force: true });
+        const track = this.getTrack(hash);
+        if (!track) {
+            throw new Error(`Track ${hash} not found after insert`);
         }
+        return { track, existing: Number(result.changes) === 0 };
     }
 
     getTrack(hash: string): TrackInfo | undefined {
-        const row = this.db.prepare(`SELECT * FROM tracks WHERE hash = ?`).get(hash);
+        const row = this.db.prepare(`SELECT ${TRACK_COLUMNS} FROM tracks WHERE hash = ?`).get(hash);
         return row as unknown as TrackInfo | undefined;
+    }
+
+    setLyrics(hash: string, text: string): TrackInfo | undefined {
+        const result = this.db.prepare(`UPDATE tracks SET lyrics = ? WHERE hash = ?`).run(text, hash);
+        if (Number(result.changes) === 0) {
+            return undefined;
+        }
+        return this.getTrack(hash);
+    }
+
+    getLyrics(hash: string): string | undefined {
+        const row = this.db.prepare(`SELECT lyrics FROM tracks WHERE hash = ?`).get(hash) as
+            | { lyrics: string | null }
+            | undefined;
+        return row?.lyrics ?? undefined;
+    }
+
+    deleteLyrics(hash: string): boolean {
+        const result = this.db
+            .prepare(`UPDATE tracks SET lyrics = NULL WHERE hash = ? AND lyrics IS NOT NULL`)
+            .run(hash);
+        return Number(result.changes) > 0;
     }
 
     updateTrack(
         hash: string,
-        patch: { title?: string; artist?: string; album?: string | null }
+        patch: { title?: string; artist?: string; album?: string | null; cover_hash?: string | null }
     ): TrackInfo | undefined {
         const sets: string[] = [];
         const values: (string | null)[] = [];
@@ -173,6 +158,10 @@ export class TrackService {
         if (patch.album !== undefined) {
             sets.push("album = ?");
             values.push(patch.album);
+        }
+        if (patch.cover_hash !== undefined) {
+            sets.push("cover_hash = ?");
+            values.push(patch.cover_hash);
         }
         values.push(hash);
         const result = this.db.prepare(`UPDATE tracks SET ${sets.join(", ")} WHERE hash = ?`).run(...values);

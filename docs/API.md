@@ -8,6 +8,7 @@
 - **内容寻址存储**：音频文件以内容 SHA-256 为名保存（无扩展名），hash 同时是曲目主键；同一文件重复上传幂等返回已有记录，存储目录不会产生重复副本
 - **错误格式**：非 2xx 响应统一为 JSON `{"error": "<说明>"}`
 - **时间格式**：UTC ISO 8601（如 `2026-12-17T23:16:41.436Z`）
+- **歌词**：全文仅通过 `/tracks/{hash}/lyrics` 接口读写，列表与详情接口不含歌词
 
 ## 接口一览
 
@@ -17,9 +18,15 @@
 | GET | `/api/v1/tracks` | 曲目列表 |
 | POST | `/api/v1/tracks` | 上传音频（原始字节流 + query 元数据） |
 | GET | `/api/v1/tracks/{hash}` | 曲目详情 |
-| PATCH | `/api/v1/tracks/{hash}` | 修改曲目元数据（title / artist / album） |
+| PATCH | `/api/v1/tracks/{hash}` | 修改曲目元数据（title / artist / album / cover_hash） |
 | DELETE | `/api/v1/tracks/{hash}` | 删除曲目（含存储文件） |
+| PUT | `/api/v1/tracks/{hash}/lyrics` | 上传/覆盖歌词（UTF-8 文本，上限 1 MiB） |
+| GET | `/api/v1/tracks/{hash}/lyrics` | 获取歌词全文 |
+| DELETE | `/api/v1/tracks/{hash}/lyrics` | 删除歌词 |
 | GET | `/api/v1/tracks/{hash}/stream` | 音频流（支持 Range / HEAD） |
+| POST | `/api/v1/covers` | 上传封面（原始图片字节流，上限 10 MiB） |
+| GET | `/api/v1/covers/{hash}` | 下载封面（支持 Range / HEAD） |
+| DELETE | `/api/v1/covers/{hash}` | 删除封面（曲目引用自动解绑） |
 
 ---
 
@@ -162,7 +169,7 @@ curl http://127.0.0.1:6782/api/v1/tracks/5d9ed1157720bec2049c856566a8f4908da5cd7
 
 ## PATCH /api/v1/tracks/{hash}
 
-修改曲目元数据。**请求体为 JSON**，只允许修改 `title` / `artist` / `album` 三个字段；音频内容不可变，hash 与存储文件保持不变。
+修改曲目元数据。**请求体为 JSON**，只允许修改 `title` / `artist` / `album` / `cover_hash` 四个字段；音频内容不可变，hash 与存储文件保持不变。
 
 规则：
 
@@ -170,13 +177,15 @@ curl http://127.0.0.1:6782/api/v1/tracks/5d9ed1157720bec2049c856566a8f4908da5cd7
 - `title`：不可为空白
 - `artist`：允许空字符串（传入值会被 trim）
 - `album`：传 `null` 或空白字符串表示清空专辑
+- `cover_hash`：绑定封面（须为已上传封面的 64 位 hex hash）；传 `null` 解绑；删除封面时引用自动置空
 - 空 JSON 对象（无可更新字段）返回 400；未知字段被忽略
 - 请求头需 `Content-Type: application/json`
 
 ```bash
+# 修改标题并绑定封面
 curl -X PATCH "http://127.0.0.1:6782/api/v1/tracks/<hash>" \
   -H "Content-Type: application/json" \
-  -d '{"title": "New Title", "artist": "Someone", "album": null}'
+  -d '{"title": "New Title", "cover_hash": "<coverHash>"}'
 ```
 
 **200** — 返回更新后的 `TrackInfo`。
@@ -186,6 +195,7 @@ curl -X PATCH "http://127.0.0.1:6782/api/v1/tracks/<hash>" \
 | 200 | 修改成功，返回更新后的 `TrackInfo` |
 | 400 | 空 JSON 对象：`{"error": "at least one of patch.title / patch.artist / patch.album is required"}` |
 | 400 | title 空白：`{"error": "patch.title is required and must be a non-blank string"}` |
+| 400 | cover_hash 指向不存在的封面：`{"error": "patch.cover_hash refers to a cover that does not exist: <hash>"}` |
 | 400 | 畸形 JSON：`{"error": "request body must be valid JSON"}` |
 | 404 | 曲目不存在：`{"error": "Track not found"}` |
 
@@ -204,6 +214,51 @@ curl -X DELETE "http://127.0.0.1:6782/api/v1/tracks/<hash>"
 | 204 | 删除成功（无响应体） |
 | 400 | hash 格式非法 |
 | 404 | 曲目不存在 |
+
+---
+
+## PUT /api/v1/tracks/{hash}/lyrics
+
+上传/覆盖歌词。**请求体为 UTF-8 歌词文本**（如 LRC，非 multipart），按 UTF-8 解码存入曲目记录，幂等覆盖（重复上传以最后一次为准）。
+
+- 非空、上限 **1 MiB**
+- 歌词为单曲独占：随曲目删除而消失
+- 响应为更新后的 `TrackInfo`（**不含歌词全文**，歌词仅通过 GET 此路径获取）
+
+```bash
+curl -X PUT "http://127.0.0.1:6782/api/v1/tracks/<hash>/lyrics" \
+  -H "Content-Type: text/plain" \
+  --data-binary @song.lrc
+```
+
+| 状态 | 场景与示例 |
+| :-: | --- |
+| 200 | 已保存，返回更新后的 `TrackInfo` |
+| 400 | 空 body：`{"error": "lyrics must not be empty"}` |
+| 413 | 超过 1 MiB：`{"error": "Lyrics exceed the 1MB size limit"}` |
+| 404 | 曲目不存在 |
+
+## GET /api/v1/tracks/{hash}/lyrics
+
+获取歌词全文（`Content-Type: text/plain; charset=utf-8`）。
+
+```bash
+curl -o song.lrc "http://127.0.0.1:6782/api/v1/tracks/<hash>/lyrics"
+```
+
+| 状态 | 场景 |
+| :-: | --- |
+| 200 | 歌词全文 |
+| 404 | 曲目不存在或未设置歌词：`{"error": "Lyrics not found"}` |
+
+## DELETE /api/v1/tracks/{hash}/lyrics
+
+删除歌词（清空存储，曲目记录保留）。
+
+| 状态 | 场景 |
+| :-: | --- |
+| 204 | 删除成功（无响应体） |
+| 404 | 曲目不存在或本来无歌词 |
 
 ---
 
@@ -238,6 +293,67 @@ curl -H "Range: bytes=0-99" -D - -o part.bin "http://127.0.0.1:6782/api/v1/track
 
 ---
 
+## POST /api/v1/covers
+
+上传封面。与音频上传同构：**请求体为原始图片字节流**（非 multipart），格式由 `Content-Type` 头声明，hash 走 URL query。服务端**边接收边计算 SHA-256** 并与 `hash` 比对，不一致丢弃数据返回 400。
+
+- 单文件上限 **10 MiB**（`Content-Length` 预检 + 流式计数兜底）
+- 同 hash 已存在时不接收请求体，幂等返回 `200` 与已有封面
+- 上传后通过 `PATCH /tracks/{hash}` 的 `cover_hash` 字段绑定到曲目
+
+**支持的图片 MIME**：`image/jpeg`、`image/png`、`image/webp`、`image/gif`、`image/bmp`、`image/avif`
+
+```bash
+hash=$(sha256sum cover.png | awk '{print $1}')
+curl -X POST "http://127.0.0.1:6782/api/v1/covers?hash=$hash" \
+  -H "Content-Type: image/png" \
+  --data-binary @cover.png
+```
+
+**201 / 200** — `CoverInfo`：
+
+```json
+{
+  "hash": "f5ef1a770fe501f22eb37b80d2da68be3600ba2500cbb10e7dfdc0279eec0688",
+  "mime_type": "image/png",
+  "created_at": "2026-12-18T01:15:04.749Z"
+}
+```
+
+| 状态 | 场景 |
+| :-: | --- |
+| 201 | 上传成功 |
+| 200 | 同 hash 已存在（幂等） |
+| 400 | hash 与内容不符 / query.hash 缺失或非法 |
+| 413 | 超过 10 MiB：`{"error": "Cover exceeds the 10MB size limit"}` |
+| 415 | MIME 不在白名单 |
+
+---
+
+## GET /api/v1/covers/{hash}
+
+下载封面，行为与音频流一致：流式输出、`Content-Type` 为入库时的图片 MIME、支持 `Range`（`206`）与 HEAD、自带 `Content-Length` / `ETag` / `Last-Modified`。
+
+| 状态 | 场景 |
+| :-: | --- |
+| 200 / 206 | 完整 / 分段内容 |
+| 400 | hash 格式非法 |
+| 404 | 封面不存在，或文件丢失 |
+
+---
+
+## DELETE /api/v1/covers/{hash}
+
+删除封面记录**并删除存储文件**。引用该封面的曲目的 `cover_hash` 由外键 `ON DELETE SET NULL` 自动置空。
+
+| 状态 | 场景 |
+| :-: | --- |
+| 204 | 删除成功（无响应体） |
+| 400 | hash 格式非法 |
+| 404 | 封面不存在 |
+
+---
+
 ## 数据模型 TrackInfo
 
 | 字段 | 类型 | 说明 |
@@ -249,6 +365,13 @@ curl -H "Range: bytes=0-99" -D - -o part.bin "http://127.0.0.1:6782/api/v1/track
 | duration | number | 时长（秒） |
 | bitrate | number | 比特率（kbps） |
 | mime_type | string | 上传时声明的 MIME |
-| lyrics | string \| null | 预留字段，当前接口无写入入口，恒为 null |
-| cover_hash | string \| null | 预留字段，指向 covers 表封面的内容哈希，恒为 null |
+| cover_hash | string \| null | 绑定的封面 hash；PATCH 绑定/解绑，删除封面时自动置 null |
+| created_at | string | 入库时间（UTC ISO 8601） |
+
+## 数据模型 CoverInfo
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| hash | string | 封面内容 SHA-256；主键兼存储文件名 |
+| mime_type | string | 上传时声明的图片 MIME |
 | created_at | string | 入库时间（UTC ISO 8601） |

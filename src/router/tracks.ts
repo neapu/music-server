@@ -1,10 +1,11 @@
 import { Router } from "express";
-import { TrackService, UploadError, MAX_TRACK_SIZE, isAllowedMime } from "../service/tracks.js";
+import { TrackService, MAX_TRACK_SIZE, MAX_LYRICS_SIZE, isAllowedMime } from "../service/tracks.js";
 import type { UploadTrackQuery } from "../service/tracks.js";
+import { CoverService } from "../service/covers.js";
+import { UploadError, HASH_PATTERN, paramHash } from "../service/storage.js";
+import type { Readable } from "node:stream";
 
-const HASH_PATTERN = /^[0-9a-f]{64}$/;
-
-export function createTrackRouter(trackService: TrackService) {
+export function createTrackRouter(trackService: TrackService, coverService: CoverService) {
     const router = Router();
     router.get("/", (req, res) => {
         const tracks = trackService.listTracks();
@@ -49,7 +50,7 @@ export function createTrackRouter(trackService: TrackService) {
         }
         let patch: TrackPatch;
         try {
-            patch = parsePatchBody(req.body);
+            patch = parsePatchBody(req.body, coverService);
         } catch (err) {
             res.status(400).json({ error: err instanceof Error ? err.message : "Invalid request body" });
             return;
@@ -70,6 +71,61 @@ export function createTrackRouter(trackService: TrackService) {
         const deleted = trackService.deleteTrack(hash);
         if (!deleted) {
             res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        res.status(204).send();
+    });
+    router.put("/:hash/lyrics", async (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        let text: string;
+        try {
+            const body = await readTextBody(req, MAX_LYRICS_SIZE, "Lyrics exceed the 1MB size limit");
+            text = body.toString("utf8");
+        } catch (err) {
+            if (err instanceof UploadError) {
+                res.status(err.statusCode).json({ error: err.message });
+            } else {
+                throw err;
+            }
+            return;
+        }
+        if (!text) {
+            res.status(400).json({ error: "lyrics must not be empty" });
+            return;
+        }
+        const track = trackService.setLyrics(hash, text);
+        if (!track) {
+            res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        res.json(track);
+    });
+    router.get("/:hash/lyrics", (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        const lyrics = trackService.getLyrics(hash);
+        if (lyrics === undefined) {
+            res.status(404).json({ error: "Lyrics not found" });
+            return;
+        }
+        res.type("text/plain; charset=utf-8").send(lyrics);
+    });
+    router.delete("/:hash/lyrics", (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        const deleted = trackService.deleteLyrics(hash);
+        if (!deleted) {
+            res.status(404).json({ error: "Lyrics not found" });
             return;
         }
         res.status(204).send();
@@ -109,18 +165,34 @@ export function createTrackRouter(trackService: TrackService) {
     return router;
 }
 
-function paramHash(req: { params: Record<string, string> }): string | undefined {
-    const hash = (req.params.hash ?? "").toLowerCase();
-    return HASH_PATTERN.test(hash) ? hash : undefined;
+/** 接收原始文本请求体（累积为 Buffer），超过 maxSize 即暂停接收并抛 UploadError(413) */
+function readTextBody(req: Readable, maxSize: number, tooLargeMessage: string): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let received = 0;
+        req.on("data", (chunk: Buffer) => {
+            received += chunk.length;
+            if (received > maxSize) {
+                // 暂停而非 destroy：让 413 响应能发出，连接随后随未读完的请求体一起关闭
+                req.pause();
+                reject(new UploadError(413, tooLargeMessage));
+                return;
+            }
+            chunks.push(chunk);
+        });
+        req.on("end", () => resolve(Buffer.concat(chunks)));
+        req.on("error", reject);
+    });
 }
 
 interface TrackPatch {
     title?: string;
     artist?: string;
     album?: string | null;
+    cover_hash?: string | null;
 }
 
-function parsePatchBody(body: unknown): TrackPatch {
+function parsePatchBody(body: unknown, coverService: CoverService): TrackPatch {
     if (body === undefined || body === null || typeof body !== "object" || Array.isArray(body)) {
         throw new UploadError(400, "request body must be a JSON object");
     }
@@ -148,8 +220,26 @@ function parsePatchBody(body: unknown): TrackPatch {
             throw new UploadError(400, "patch.album must be a string or null");
         }
     }
-    if (patch.title === undefined && patch.artist === undefined && patch.album === undefined) {
-        throw new UploadError(400, "at least one of patch.title / patch.artist / patch.album is required");
+    if ("cover_hash" in b) {
+        if (b.cover_hash === null) {
+            patch.cover_hash = null;
+        } else if (typeof b.cover_hash === "string" && HASH_PATTERN.test(b.cover_hash.trim().toLowerCase())) {
+            const coverHash = b.cover_hash.trim().toLowerCase();
+            if (!coverService.getCover(coverHash)) {
+                throw new UploadError(400, `patch.cover_hash refers to a cover that does not exist: ${coverHash}`);
+            }
+            patch.cover_hash = coverHash;
+        } else {
+            throw new UploadError(400, "patch.cover_hash must be null or a sha-256 hex digest of an existing cover");
+        }
+    }
+    if (
+        patch.title === undefined &&
+        patch.artist === undefined &&
+        patch.album === undefined &&
+        patch.cover_hash === undefined
+    ) {
+        throw new UploadError(400, "at least one of patch.title / patch.artist / patch.album / patch.cover_hash is required");
     }
     return patch;
 }
