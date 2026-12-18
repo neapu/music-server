@@ -145,7 +145,7 @@ export function createTrackRouter(trackService: TrackService, coverService: Cove
 
         let query: UploadTrackQuery;
         try {
-            query = parseUploadQuery(req.query);
+            query = parseUploadQuery(req.query, coverService);
         } catch (err) {
             res.status(400).json({ error: err instanceof Error ? err.message : "Invalid upload query" });
             return;
@@ -244,7 +244,7 @@ function parsePatchBody(body: unknown, coverService: CoverService): TrackPatch {
     return patch;
 }
 
-function parseUploadQuery(query: unknown): UploadTrackQuery {
+function parseUploadQuery(query: unknown, coverService: CoverService): UploadTrackQuery {
     const q = (query ?? {}) as Record<string, unknown>;
     const hash = typeof q.hash === "string" ? q.hash.trim().toLowerCase() : "";
     if (!HASH_PATTERN.test(hash)) {
@@ -253,8 +253,23 @@ function parseUploadQuery(query: unknown): UploadTrackQuery {
     const title = requiredString(q.title, "query.title");
     const artist = optionalString(q.artist) ?? "";
     const album = optionalString(q.album);
-    const duration = requiredNumber(q.duration, "duration");
-    const bitrate = requiredNumber(q.bitrate, "bitrate");
+    const duration = requiredNumber(q.duration, "query.duration");
+    const bitrate = requiredNumber(q.bitrate, "query.bitrate");
+
+    // 可选：上传时直接绑定已上传的封面
+    const rawCoverHash = optionalString(q.cover_hash);
+    let cover_hash: string | undefined;
+    if (rawCoverHash !== undefined) {
+        const normalizedCover = rawCoverHash.toLowerCase();
+        if (!HASH_PATTERN.test(normalizedCover)) {
+            throw new UploadError(400, "query.cover_hash must be a sha-256 hex digest of an existing cover");
+        }
+        if (!coverService.getCover(normalizedCover)) {
+            throw new UploadError(400, `query.cover_hash refers to a cover that does not exist: ${normalizedCover}`);
+        }
+        cover_hash = normalizedCover;
+    }
+
     return {
         hash,
         title,
@@ -262,6 +277,7 @@ function parseUploadQuery(query: unknown): UploadTrackQuery {
         album,
         duration,
         bitrate,
+        cover_hash,
     };
 }
 

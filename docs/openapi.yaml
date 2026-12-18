@@ -125,6 +125,12 @@ paths:
           schema:
             type: number
             minimum: 0
+        - name: cover_hash
+          in: query
+          description: 可选，上传时直接绑定已上传封面的内容 hash（须已存在）；省略则不绑定
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
       requestBody:
         required: true
         description: 原始音频字节流，最大 1 GiB（1073741824 字节）
@@ -178,6 +184,9 @@ paths:
                 missingTitle:
                   value:
                     error: query.title is required
+                unknownCover:
+                  value:
+                    error: 'query.cover_hash refers to a cover that does not exist: <hash>'
         '413':
           description: 文件超过 1 GiB（预检或在接收满 1 GiB 时中止）
           content:

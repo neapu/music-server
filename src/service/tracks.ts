@@ -24,6 +24,7 @@ export interface UploadTrackQuery {
     album?: string;
     duration: number;
     bitrate: number;
+    cover_hash?: string;
 }
 
 export const MAX_TRACK_SIZE = 1024 ** 3;
@@ -93,8 +94,8 @@ export class TrackService {
 
         const result = this.db
             .prepare(
-                `INSERT OR IGNORE INTO tracks (hash, title, artist, album, duration, bitrate, mime_type, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+                `INSERT OR IGNORE INTO tracks (hash, title, artist, album, duration, bitrate, mime_type, cover_hash, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
             .run(
                 hash,
@@ -104,6 +105,7 @@ export class TrackService {
                 query.duration,
                 query.bitrate,
                 mime.toLowerCase(),
+                query.cover_hash ?? null,
                 new Date().toISOString()
             );
 

@@ -111,6 +111,7 @@ curl http://127.0.0.1:6782/api/v1/tracks
 | album | ❌ | string | 专辑；可省略，存 null |
 | duration | ✅ | number | 时长（秒），非负 |
 | bitrate | ✅ | number | 比特率（kbps），非负 |
+| cover_hash | ❌ | string | 可选，上传时直接绑定已上传封面的内容 hash（须已存在，否则 400）；省略则不绑定，后续可用 PATCH 绑定 |
 
 **请求示例**
 
