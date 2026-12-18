@@ -32,7 +32,7 @@ const TRACK_TOO_LARGE_MESSAGE = "Track exceeds the 1GB size limit";
 export const MAX_LYRICS_SIZE = 1024 * 1024;
 
 // TrackInfo 不含歌词：歌词全文仅通过 /:hash/lyrics 接口读写
-const TRACK_COLUMNS = "hash, title, artist, album, duration, bitrate, mime_type, cover_hash, created_at";
+export const TRACK_COLUMNS = "hash, title, artist, album, duration, bitrate, mime_type, cover_hash, created_at";
 
 const ALLOWED_MIME_TYPES = new Set([
     "audio/mpeg",

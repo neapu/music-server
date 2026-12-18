@@ -18,6 +18,8 @@ tags:
     description: 曲目管理与音频流
   - name: Covers
     description: 封面管理
+  - name: Playlists
+    description: 歌单管理与曲目编排
 
 paths:
   /api/v1/health:
@@ -605,6 +607,267 @@ paths:
               example:
                 error: Cover not found
 
+  /api/v1/playlists:
+    post:
+      tags: [Playlists]
+      summary: 创建歌单
+      operationId: createPlaylist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+            example:
+              name: My Favorites
+      responses:
+        '201':
+          description: 创建成功（允许重名，以 id 区分）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Playlist'
+        '400':
+          description: name 缺失或为空白
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: name is required and must be a non-blank string
+    get:
+      tags: [Playlists]
+      summary: 歌单列表
+      operationId: listPlaylists
+      responses:
+        '200':
+          description: 全部歌单（按 id 排序，含曲目数）
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Playlist'
+
+  /api/v1/playlists/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PlaylistId'
+    get:
+      tags: [Playlists]
+      summary: 歌单详情
+      operationId: getPlaylist
+      responses:
+        '200':
+          description: 歌单详情（tracks 按 position 排序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          description: id 非正整数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 歌单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Playlist not found
+    patch:
+      tags: [Playlists]
+      summary: 歌单改名
+      operationId: renamePlaylist
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+            example:
+              name: Renamed List
+      responses:
+        '200':
+          description: 改名成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Playlist'
+        '400':
+          description: name 缺失或为空白
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 歌单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      tags: [Playlists]
+      summary: 删除歌单
+      operationId: deletePlaylist
+      description: 删除歌单记录，其曲目关联由外键 ON DELETE CASCADE 一并清除（曲目本身不受影响）。
+      responses:
+        '204':
+          description: 删除成功（无响应体）
+        '400':
+          description: id 非正整数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 歌单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/playlists/{id}/tracks:
+    parameters:
+      - $ref: '#/components/parameters/PlaylistId'
+    post:
+      tags: [Playlists]
+      summary: 添加曲目到歌单末尾
+      operationId: addPlaylistTrack
+      description: |
+        曲目追加到歌单末尾（position = 当前最大值 + 1）。
+        同一歌单内同一首歌不可重复（联合主键），重复添加返回 409。
+        一首歌可以同时存在于多个歌单。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hash]
+              properties:
+                hash:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+            example:
+              hash: f722047e5a2a9b1d0f6db1c65f8b48d3a63b406e26c96a4e94e0b5e34a5d1a11
+      responses:
+        '201':
+          description: 已加入，返回歌单详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          description: hash 缺失/非法，或指向不存在的曲目
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                unknownTrack:
+                  value:
+                    error: 'hash refers to a track that does not exist: <hash>'
+        '404':
+          description: 歌单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 该曲目已在歌单中
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track already in playlist
+    put:
+      tags: [Playlists]
+      summary: 调整曲目顺序（全量重排）
+      operationId: reorderPlaylistTracks
+      description: |
+        提交歌单内**全部**曲目的新顺序（hashes 数组），服务端按数组顺序重写 position。
+        hashes 必须与歌单现有曲目集合完全一致（仅顺序不同），否则返回 400。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hashes]
+              properties:
+                hashes:
+                  type: array
+                  items:
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+      responses:
+        '200':
+          description: 重排成功，返回歌单详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaylistDetail'
+        '400':
+          description: hashes 集合与歌单现有曲目不一致 / 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: hashes must contain exactly the tracks currently in the playlist
+        '404':
+          description: 歌单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/playlists/{id}/tracks/{hash}:
+    parameters:
+      - $ref: '#/components/parameters/PlaylistId'
+      - $ref: '#/components/parameters/PathHash'
+    delete:
+      tags: [Playlists]
+      summary: 从歌单移除曲目
+      operationId: removePlaylistTrack
+      description: 移除后其余曲目 position 自动前移补齐（保持连续）。
+      responses:
+        '204':
+          description: 移除成功（无响应体）
+        '400':
+          description: id 或 hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 歌单不存在，或该曲目不在歌单中
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                playlistMissing:
+                  value:
+                    error: Playlist not found
+                trackNotInPlaylist:
+                  value:
+                    error: Track not found in playlist
+
 components:
   parameters:
     UploadHash:
@@ -634,6 +897,15 @@ components:
         type: string
         pattern: '^[0-9a-f]{64}$'
       example: f5ef1a770fe501f22eb37b80d2da68be3600ba2500cbb10e7dfdc0279eec0688
+    PlaylistId:
+      name: id
+      in: path
+      required: true
+      description: 歌单 id（正整数）
+      schema:
+        type: integer
+        minimum: 1
+      example: 1
 
   schemas:
     BinaryStream:
@@ -724,6 +996,36 @@ components:
           type: string
           format: date-time
           description: 入库时间（UTC ISO 8601）
+
+    Playlist:
+      type: object
+      required: [id, name, track_count, created_at]
+      properties:
+        id:
+          type: integer
+          description: 歌单 id（自增主键）
+        name:
+          type: string
+          description: 歌单名（允许重名，以 id 区分）
+        track_count:
+          type: integer
+          description: 歌单内曲目数量
+        created_at:
+          type: string
+          format: date-time
+          description: 创建时间（UTC ISO 8601）
+
+    PlaylistDetail:
+      allOf:
+        - $ref: '#/components/schemas/Playlist'
+        - type: object
+          required: [tracks]
+          properties:
+            tracks:
+              type: array
+              items:
+                $ref: '#/components/schemas/Track'
+              description: 歌单内曲目，按播放顺序排列
 
     Error:
       type: object

@@ -5,11 +5,12 @@ import { env } from './env.js';
 import { openDatabase } from './service/db.js';
 import { TrackService } from './service/tracks.js';
 import { CoverService } from './service/covers.js';
+import { PlaylistService } from './service/playlists.js';
 import { createRouter } from './router/index.js';
 
 export function createApp(db: DatabaseSync = openDatabase(env.DATABASE_PATH)) {
     const app = express();
-    // 仅拦截 application/json 请求（PATCH 修改接口），音频/封面上传的流式请求不受影响
+    // 仅拦截 application/json 请求（PATCH/歌单等 JSON 接口），音频/封面上传的流式请求不受影响
     app.use(express.json());
     app.use((err: Error & { type?: string; statusCode?: number }, req: Request, res: Response, next: NextFunction) => {
         if (err.type === 'entity.parse.failed') {
@@ -24,6 +25,7 @@ export function createApp(db: DatabaseSync = openDatabase(env.DATABASE_PATH)) {
     });
     const trackService = new TrackService(db);
     const coverService = new CoverService(db);
-    app.use('/api/v1', createRouter(trackService, coverService));
+    const playlistService = new PlaylistService(db);
+    app.use('/api/v1', createRouter(trackService, coverService, playlistService));
     return app;
 }

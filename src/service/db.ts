@@ -26,6 +26,23 @@ function createTables(db: DatabaseSync) {
             created_at DATETIME NOT NULL
         )
     `);
+
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            created_at DATETIME NOT NULL
+        )
+    `);
+
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS playlist_tracks (
+            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            track_hash TEXT NOT NULL REFERENCES tracks(hash) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            PRIMARY KEY (playlist_id, track_hash)
+        )
+    `);
 }
 
 export function openDatabase(dbPath: string) {

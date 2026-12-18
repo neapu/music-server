@@ -27,6 +27,14 @@
 | POST | `/api/v1/covers` | 上传封面（原始图片字节流，上限 10 MiB） |
 | GET | `/api/v1/covers/{hash}` | 下载封面（支持 Range / HEAD） |
 | DELETE | `/api/v1/covers/{hash}` | 删除封面（曲目引用自动解绑） |
+| POST | `/api/v1/playlists` | 创建歌单 |
+| GET | `/api/v1/playlists` | 歌单列表（含曲目数） |
+| GET | `/api/v1/playlists/{id}` | 歌单详情（含按顺序排列的曲目） |
+| PATCH | `/api/v1/playlists/{id}` | 歌单改名 |
+| DELETE | `/api/v1/playlists/{id}` | 删除歌单（级联清关联，曲目不受影响） |
+| POST | `/api/v1/playlists/{id}/tracks` | 添加曲目到歌单末尾（重复加入 409） |
+| PUT | `/api/v1/playlists/{id}/tracks` | 调整顺序（全量重排） |
+| DELETE | `/api/v1/playlists/{id}/tracks/{hash}` | 从歌单移除曲目（其余自动前移） |
 
 ---
 
@@ -354,6 +362,65 @@ curl -X POST "http://127.0.0.1:6782/api/v1/covers?hash=$hash" \
 
 ---
 
+## 歌单 Playlists
+
+一首歌可以加入多个歌单；同一歌单内同一首歌不可重复。歌单记录歌曲播放顺序，支持全量重排。删除歌单只解除关联，曲目本身不受影响；删除曲目则自动从所有歌单移除。
+
+### POST /api/v1/playlists — 创建
+
+```bash
+curl -X POST "http://127.0.0.1:6782/api/v1/playlists" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "My Favorites"}'
+```
+
+`201` → `PlaylistInfo`（允许重名，以 id 区分）；`400` name 缺失/空白。
+
+### GET /api/v1/playlists — 列表
+
+`200` → `PlaylistInfo[]`（含 `track_count`，按 id 排序）。
+
+### GET /api/v1/playlists/{id} — 详情
+
+`200` → `PlaylistDetail`（`PlaylistInfo` + `tracks`，按播放顺序排列）；`404` 不存在。
+
+### PATCH /api/v1/playlists/{id} — 改名
+
+body `{"name": "..."}` → `200` 改名后的 `PlaylistInfo`；`404` 不存在。
+
+### DELETE /api/v1/playlists/{id} — 删除
+
+`204`（级联清除关联，曲目不受影响）；`404` 不存在。
+
+### POST /api/v1/playlists/{id}/tracks — 添加曲目
+
+追加到歌单**末尾**。body `{"hash": "<trackHash>"}`：
+
+| 状态 | 场景 |
+| :-: | --- |
+| 201 | 已加入，返回 `PlaylistDetail` |
+| 400 | hash 非法，或指向不存在的曲目 |
+| 404 | 歌单不存在 |
+| 409 | 该曲目已在歌单中：`{"error": "Track already in playlist"}` |
+
+### PUT /api/v1/playlists/{id}/tracks — 调整顺序（全量重排）
+
+body `{"hashes": ["<hash1>", "<hash2>", …]}`：提交歌单内**全部**曲目按新播放顺序排列的 hash 数组，服务端按数组顺序重写 position。
+
+```bash
+curl -X PUT "http://127.0.0.1:6782/api/v1/playlists/<id>/tracks" \
+  -H "Content-Type: application/json" \
+  -d '{"hashes": ["<hashC>", "<hashA>", "<hashB>"]}'
+```
+
+`200` → 重排后的 `PlaylistDetail`；`400` hashes 与歌单现有曲目集合不一致（缺、多、或含非法值）；`404` 歌单不存在。
+
+### DELETE /api/v1/playlists/{id}/tracks/{hash} — 移除曲目
+
+`204`（其余曲目 position 自动前移补齐）；`404` 歌单不存在（`Playlist not found`）或该曲目不在歌单中（`Track not found in playlist`）。
+
+---
+
 ## 数据模型 TrackInfo
 
 | 字段 | 类型 | 说明 |
@@ -375,3 +442,14 @@ curl -X POST "http://127.0.0.1:6782/api/v1/covers?hash=$hash" \
 | hash | string | 封面内容 SHA-256；主键兼存储文件名 |
 | mime_type | string | 上传时声明的图片 MIME |
 | created_at | string | 入库时间（UTC ISO 8601） |
+
+## 数据模型 PlaylistInfo
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | number | 歌单 id（自增主键） |
+| name | string | 歌单名（允许重名，以 id 区分） |
+| track_count | number | 歌单内曲目数量 |
+| created_at | string | 创建时间（UTC ISO 8601） |
+
+**PlaylistDetail** = `PlaylistInfo` + `tracks: TrackInfo[]`（按播放顺序排列）。
