@@ -17,6 +17,8 @@
 | GET | `/api/v1/tracks` | 曲目列表 |
 | POST | `/api/v1/tracks` | 上传音频（原始字节流 + query 元数据） |
 | GET | `/api/v1/tracks/{hash}` | 曲目详情 |
+| PATCH | `/api/v1/tracks/{hash}` | 修改曲目元数据（title / artist / album） |
+| DELETE | `/api/v1/tracks/{hash}` | 删除曲目（含存储文件） |
 | GET | `/api/v1/tracks/{hash}/stream` | 音频流（支持 Range / HEAD） |
 
 ---
@@ -155,6 +157,53 @@ curl http://127.0.0.1:6782/api/v1/tracks/5d9ed1157720bec2049c856566a8f4908da5cd7
 | 200 | 返回 `TrackInfo`（结构同上） |
 | 400 | hash 格式非法：`{"error": "hash must be a sha-256 hex digest (64 hex chars)"}` |
 | 404 | 不存在：`{"error": "Track not found"}` |
+
+---
+
+## PATCH /api/v1/tracks/{hash}
+
+修改曲目元数据。**请求体为 JSON**，只允许修改 `title` / `artist` / `album` 三个字段；音频内容不可变，hash 与存储文件保持不变。
+
+规则：
+
+- 部分更新：只修改请求体中出现的字段，其余保持不变
+- `title`：不可为空白
+- `artist`：允许空字符串（传入值会被 trim）
+- `album`：传 `null` 或空白字符串表示清空专辑
+- 空 JSON 对象（无可更新字段）返回 400；未知字段被忽略
+- 请求头需 `Content-Type: application/json`
+
+```bash
+curl -X PATCH "http://127.0.0.1:6782/api/v1/tracks/<hash>" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "New Title", "artist": "Someone", "album": null}'
+```
+
+**200** — 返回更新后的 `TrackInfo`。
+
+| 状态 | 场景与示例 |
+| :-: | --- |
+| 200 | 修改成功，返回更新后的 `TrackInfo` |
+| 400 | 空 JSON 对象：`{"error": "at least one of patch.title / patch.artist / patch.album is required"}` |
+| 400 | title 空白：`{"error": "patch.title is required and must be a non-blank string"}` |
+| 400 | 畸形 JSON：`{"error": "request body must be valid JSON"}` |
+| 404 | 曲目不存在：`{"error": "Track not found"}` |
+
+---
+
+## DELETE /api/v1/tracks/{hash}
+
+删除曲目。**同时删除对应的存储文件**（hash 为主键，一条记录独占一个文件）。已删除的 hash 可重新上传同一文件，视为新曲目返回 `201`。
+
+```bash
+curl -X DELETE "http://127.0.0.1:6782/api/v1/tracks/<hash>"
+```
+
+| 状态 | 场景 |
+| :-: | --- |
+| 204 | 删除成功（无响应体） |
+| 400 | hash 格式非法 |
+| 404 | 曲目不存在 |
 
 ---
 

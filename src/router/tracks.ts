@@ -41,6 +41,39 @@ export function createTrackRouter(trackService: TrackService) {
         }
         res.json(track);
     });
+    router.patch("/:hash", (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        let patch: TrackPatch;
+        try {
+            patch = parsePatchBody(req.body);
+        } catch (err) {
+            res.status(400).json({ error: err instanceof Error ? err.message : "Invalid request body" });
+            return;
+        }
+        const track = trackService.updateTrack(hash, patch);
+        if (!track) {
+            res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        res.json(track);
+    });
+    router.delete("/:hash", (req, res) => {
+        const hash = paramHash(req);
+        if (!hash) {
+            res.status(400).json({ error: "hash must be a sha-256 hex digest (64 hex chars)" });
+            return;
+        }
+        const deleted = trackService.deleteTrack(hash);
+        if (!deleted) {
+            res.status(404).json({ error: "Track not found" });
+            return;
+        }
+        res.status(204).send();
+    });
     router.post("/", async (req, res) => {
         const mime = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
         if (!isAllowedMime(mime)) {
@@ -81,13 +114,53 @@ function paramHash(req: { params: Record<string, string> }): string | undefined 
     return HASH_PATTERN.test(hash) ? hash : undefined;
 }
 
+interface TrackPatch {
+    title?: string;
+    artist?: string;
+    album?: string | null;
+}
+
+function parsePatchBody(body: unknown): TrackPatch {
+    if (body === undefined || body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new UploadError(400, "request body must be a JSON object");
+    }
+    const b = body as Record<string, unknown>;
+    const patch: TrackPatch = {};
+    if ("title" in b) {
+        if (typeof b.title !== "string" || !b.title.trim()) {
+            throw new UploadError(400, "patch.title is required and must be a non-blank string");
+        }
+        patch.title = b.title.trim();
+    }
+    if ("artist" in b) {
+        if (typeof b.artist !== "string") {
+            throw new UploadError(400, "patch.artist must be a string");
+        }
+        patch.artist = b.artist.trim();
+    }
+    if ("album" in b) {
+        if (b.album === null) {
+            patch.album = null;
+        } else if (typeof b.album === "string") {
+            // 与上传语义一致：空白视为清空专辑
+            patch.album = b.album.trim() || null;
+        } else {
+            throw new UploadError(400, "patch.album must be a string or null");
+        }
+    }
+    if (patch.title === undefined && patch.artist === undefined && patch.album === undefined) {
+        throw new UploadError(400, "at least one of patch.title / patch.artist / patch.album is required");
+    }
+    return patch;
+}
+
 function parseUploadQuery(query: unknown): UploadTrackQuery {
     const q = (query ?? {}) as Record<string, unknown>;
     const hash = typeof q.hash === "string" ? q.hash.trim().toLowerCase() : "";
     if (!HASH_PATTERN.test(hash)) {
         throw new UploadError(400, "query.hash is required and must be a sha-256 hex digest (64 hex chars)");
     }
-    const title = requiredString(q.title, "title");
+    const title = requiredString(q.title, "query.title");
     const artist = optionalString(q.artist) ?? "";
     const album = optionalString(q.album);
     const duration = requiredNumber(q.duration, "duration");
@@ -102,9 +175,9 @@ function parseUploadQuery(query: unknown): UploadTrackQuery {
     };
 }
 
-function requiredString(value: unknown, name: string): string {
+function requiredString(value: unknown, label: string): string {
     if (typeof value !== "string" || !value.trim()) {
-        throw new UploadError(400, `query.${name} is required`);
+        throw new UploadError(400, `${label} is required`);
     }
     return value.trim();
 }

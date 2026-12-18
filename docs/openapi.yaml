@@ -221,6 +221,90 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: Track not found
+    patch:
+      tags: [Tracks]
+      summary: 修改曲目元数据
+      operationId: updateTrack
+      description: |
+        仅允许修改 `title` / `artist` / `album` 三个字段；音频内容不可变，
+        hash 与存储文件保持不变。
+
+        - 只更新请求体中出现的字段（部分更新）
+        - `title` 不可为空白；`artist` 允许空字符串（空白会被 trim）；
+          `album` 传 `null` 或空白字符串表示清空专辑
+        - 空 JSON 对象（无可更新字段）返回 400；未知字段被忽略
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrackPatch'
+            examples:
+              rename:
+                value:
+                  title: New Title
+              multiFields:
+                value:
+                  artist: Someone
+                  album: New Album
+              clearAlbum:
+                value:
+                  album: null
+      responses:
+        '200':
+          description: 更新后的曲目信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Track'
+        '400':
+          description: 请求体非合法 JSON / 非对象 / 无可更新字段 / 字段类型或取值非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                emptyObject:
+                  value:
+                    error: at least one of patch.title / patch.artist / patch.album is required
+                blankTitle:
+                  value:
+                    error: patch.title is required and must be a non-blank string
+                malformedJson:
+                  value:
+                    error: request body must be valid JSON
+        '404':
+          description: 曲目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track not found
+    delete:
+      tags: [Tracks]
+      summary: 删除曲目
+      operationId: deleteTrack
+      description: |
+        删除曲目记录并**同时删除对应的存储文件**（hash 为主键，一条记录独占一个文件）。
+        已删除的 hash 可重新上传同一文件，视为新曲目返回 `201`。
+      responses:
+        '204':
+          description: 删除成功（无响应体）
+        '400':
+          description: hash 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 曲目不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: Track not found
 
   /api/v1/tracks/{hash}/stream:
     parameters:
@@ -348,6 +432,23 @@ components:
           type: string
           format: date-time
           description: 入库时间（UTC ISO 8601）
+
+    TrackPatch:
+      type: object
+      description: 只包含需要修改的字段；仅 title / artist / album 生效，未知字段被忽略
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          description: 非空白字符串
+          minLength: 1
+        artist:
+          type: string
+          description: 允许空字符串
+        album:
+          type: [string, 'null']
+          description: null 或空白字符串表示清空专辑
+      additionalProperties: true
 
     Error:
       type: object

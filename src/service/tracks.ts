@@ -156,6 +156,45 @@ export class TrackService {
         return row as unknown as TrackInfo | undefined;
     }
 
+    updateTrack(
+        hash: string,
+        patch: { title?: string; artist?: string; album?: string | null }
+    ): TrackInfo | undefined {
+        const sets: string[] = [];
+        const values: (string | null)[] = [];
+        if (patch.title !== undefined) {
+            sets.push("title = ?");
+            values.push(patch.title);
+        }
+        if (patch.artist !== undefined) {
+            sets.push("artist = ?");
+            values.push(patch.artist);
+        }
+        if (patch.album !== undefined) {
+            sets.push("album = ?");
+            values.push(patch.album);
+        }
+        values.push(hash);
+        const result = this.db.prepare(`UPDATE tracks SET ${sets.join(", ")} WHERE hash = ?`).run(...values);
+        if (Number(result.changes) === 0) {
+            return undefined;
+        }
+        return this.getTrack(hash);
+    }
+
+    deleteTrack(hash: string): boolean {
+        const result = this.db.prepare(`DELETE FROM tracks WHERE hash = ?`).run(hash);
+        if (Number(result.changes) === 0) {
+            return false;
+        }
+        try {
+            fs.rmSync(path.join(this.storagePath, hash), { force: true });
+        } catch {
+            // Windows 上文件被占用等场景删除失败：记录已删，残留文件会在同 hash 上传时被复用
+        }
+        return true;
+    }
+
     resolveTrackFile(hash: string): { track: TrackInfo; filePath: string } | undefined {
         const track = this.getTrack(hash);
         if (!track) return undefined;
