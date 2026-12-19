@@ -12,6 +12,10 @@ export interface TrackInfo {
     album?: string;
     duration: number;
     bitrate: number;
+    sample_rate: number | null;
+    bits_per_sample: number | null;
+    codec: string | null;
+    lossless: boolean | null;
     mime_type: string;
     cover_hash?: string;
     created_at: string;
@@ -24,6 +28,10 @@ export interface UploadTrackQuery {
     album?: string;
     duration: number;
     bitrate: number;
+    sample_rate?: number;
+    bits_per_sample?: number;
+    codec?: string;
+    lossless?: boolean;
     cover_hash?: string;
 }
 
@@ -33,7 +41,21 @@ const TRACK_TOO_LARGE_MESSAGE = "Track exceeds the 1GB size limit";
 export const MAX_LYRICS_SIZE = 1024 * 1024;
 
 // TrackInfo 不含歌词：歌词全文仅通过 /:hash/lyrics 接口读写
-export const TRACK_COLUMNS = "hash, title, artist, album, duration, bitrate, mime_type, cover_hash, created_at";
+export const TRACK_COLUMNS =
+    "hash, title, artist, album, duration, bitrate, sample_rate, bits_per_sample, codec, lossless, mime_type, cover_hash, created_at";
+
+export function mapTrackRow(row: Record<string, unknown>): TrackInfo {
+    const rawLossless = row.lossless;
+    const lossless =
+        rawLossless === null || rawLossless === undefined ? null : Boolean(rawLossless);
+    return {
+        ...(row as unknown as Omit<TrackInfo, "sample_rate" | "bits_per_sample" | "codec" | "lossless">),
+        sample_rate: typeof row.sample_rate === "number" ? row.sample_rate : null,
+        bits_per_sample: typeof row.bits_per_sample === "number" ? row.bits_per_sample : null,
+        codec: typeof row.codec === "string" ? row.codec : null,
+        lossless,
+    };
+}
 
 const ALLOWED_MIME_TYPES = new Set([
     "audio/mpeg",
@@ -70,8 +92,8 @@ export class TrackService {
     ) {}
 
     listTracks(): TrackInfo[] {
-        const rows = this.db.prepare(`SELECT ${TRACK_COLUMNS} FROM tracks`).all();
-        return rows as unknown as TrackInfo[];
+        const rows = this.db.prepare(`SELECT ${TRACK_COLUMNS} FROM tracks`).all() as Record<string, unknown>[];
+        return rows.map(mapTrackRow);
     }
 
     async uploadTrack(
@@ -94,8 +116,11 @@ export class TrackService {
 
         const result = this.db
             .prepare(
-                `INSERT OR IGNORE INTO tracks (hash, title, artist, album, duration, bitrate, mime_type, cover_hash, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                `INSERT OR IGNORE INTO tracks (
+                    hash, title, artist, album, duration, bitrate,
+                    sample_rate, bits_per_sample, codec, lossless,
+                    mime_type, cover_hash, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
             .run(
                 hash,
@@ -104,6 +129,10 @@ export class TrackService {
                 query.album ?? null,
                 query.duration,
                 query.bitrate,
+                query.sample_rate ?? null,
+                query.bits_per_sample ?? null,
+                query.codec ?? null,
+                query.lossless === undefined ? null : query.lossless ? 1 : 0,
                 mime.toLowerCase(),
                 query.cover_hash ?? null,
                 new Date().toISOString()
@@ -117,8 +146,10 @@ export class TrackService {
     }
 
     getTrack(hash: string): TrackInfo | undefined {
-        const row = this.db.prepare(`SELECT ${TRACK_COLUMNS} FROM tracks WHERE hash = ?`).get(hash);
-        return row as unknown as TrackInfo | undefined;
+        const row = this.db.prepare(`SELECT ${TRACK_COLUMNS} FROM tracks WHERE hash = ?`).get(hash) as
+            | Record<string, unknown>
+            | undefined;
+        return row ? mapTrackRow(row) : undefined;
     }
 
     setLyrics(hash: string, text: string): TrackInfo | undefined {

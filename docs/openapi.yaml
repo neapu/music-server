@@ -71,8 +71,11 @@ paths:
                   album: null
                   duration: 300
                   bitrate: 998
+                  sample_rate: 44100
+                  bits_per_sample: 16
+                  codec: FLAC
+                  lossless: true
                   mime_type: audio/x-flac
-                  lyrics: null
                   cover_hash: null
                   created_at: '2026-12-17T23:16:41.436Z'
 
@@ -125,6 +128,29 @@ paths:
           schema:
             type: number
             minimum: 0
+        - name: sample_rate
+          in: query
+          description: 采样率（Hz），正整数，如 44100、96000
+          schema:
+            type: integer
+            minimum: 1
+        - name: bits_per_sample
+          in: query
+          description: 采样位深（bit），正整数，如 16、24；有损格式可省略
+          schema:
+            type: integer
+            minimum: 1
+        - name: codec
+          in: query
+          description: 音频编码名称（如 FLAC、ALAC、AAC、MP3），不超过 64 字符
+          schema:
+            type: string
+            maxLength: 64
+        - name: lossless
+          in: query
+          description: 是否无损（true/false/1/0）
+          schema:
+            type: boolean
         - name: cover_hash
           in: query
           description: 可选，上传时直接绑定已上传封面的内容 hash（须已存在）；省略则不绑定
@@ -938,6 +964,10 @@ components:
         - album
         - duration
         - bitrate
+        - sample_rate
+        - bits_per_sample
+        - codec
+        - lossless
         - mime_type
         - cover_hash
         - created_at
@@ -959,6 +989,18 @@ components:
         bitrate:
           type: number
           description: 比特率（kbps）
+        sample_rate:
+          type: [integer, 'null']
+          description: 采样率（Hz）
+        bits_per_sample:
+          type: [integer, 'null']
+          description: 采样位深（bit），有损格式为 null
+        codec:
+          type: [string, 'null']
+          description: 音频编码名称（如 FLAC、ALAC、AAC、MP3）
+        lossless:
+          type: [boolean, 'null']
+          description: 是否无损
         mime_type:
           type: string
           description: 上传时声明的音频 MIME

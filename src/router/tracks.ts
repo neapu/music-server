@@ -253,8 +253,12 @@ function parseUploadQuery(query: unknown, coverService: CoverService): UploadTra
     const title = requiredString(q.title, "query.title");
     const artist = optionalString(q.artist) ?? "";
     const album = optionalString(q.album);
-    const duration = requiredNumber(q.duration, "query.duration");
-    const bitrate = requiredNumber(q.bitrate, "query.bitrate");
+    const duration = requiredNumber(q.duration, "duration");
+    const bitrate = requiredNumber(q.bitrate, "bitrate");
+    const sample_rate = optionalPositiveInt(q.sample_rate, "sample_rate");
+    const bits_per_sample = optionalPositiveInt(q.bits_per_sample, "bits_per_sample");
+    const codec = optionalCodec(q.codec);
+    const lossless = optionalBoolean(q.lossless, "lossless");
 
     // 可选：上传时直接绑定已上传的封面
     const rawCoverHash = optionalString(q.cover_hash);
@@ -277,6 +281,10 @@ function parseUploadQuery(query: unknown, coverService: CoverService): UploadTra
         album,
         duration,
         bitrate,
+        sample_rate,
+        bits_per_sample,
+        codec,
+        lossless,
         cover_hash,
     };
 }
@@ -291,6 +299,36 @@ function requiredString(value: unknown, label: string): string {
 function optionalString(value: unknown): string | undefined {
     if (typeof value !== "string" || !value.trim()) return undefined;
     return value.trim();
+}
+
+function optionalCodec(value: unknown): string | undefined {
+    const str = optionalString(value);
+    if (str === undefined) return undefined;
+    if (str.length > 64) {
+        throw new UploadError(400, "query.codec must be at most 64 characters");
+    }
+    return str;
+}
+
+function optionalPositiveInt(value: unknown, name: string): number | undefined {
+    if (value === undefined || value === "") return undefined;
+    const num = Number(value);
+    if (!Number.isInteger(num) || num <= 0) {
+        throw new UploadError(400, `query.${name} must be a positive integer`);
+    }
+    return num;
+}
+
+function optionalBoolean(value: unknown, name: string): boolean | undefined {
+    if (value === undefined || value === "") return undefined;
+    if (typeof value === "boolean") return value;
+    if (typeof value === "string") {
+        const normalized = value.trim().toLowerCase();
+        if (normalized === "") return undefined;
+        if (normalized === "true" || normalized === "1") return true;
+        if (normalized === "false" || normalized === "0") return false;
+    }
+    throw new UploadError(400, `query.${name} must be a boolean (true/false/1/0)`);
 }
 
 function requiredNumber(value: unknown, name: string): number {

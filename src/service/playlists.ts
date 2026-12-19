@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { TRACK_COLUMNS } from "./tracks.js";
+import { TRACK_COLUMNS, mapTrackRow } from "./tracks.js";
 import type { TrackInfo } from "./tracks.js";
 
 export interface PlaylistInfo {
@@ -72,8 +72,8 @@ export class PlaylistService {
                  WHERE pt.playlist_id = ?
                  ORDER BY pt.position`
             )
-            .all(id);
-        return rows as unknown as TrackInfo[];
+            .all(id) as Record<string, unknown>[];
+        return rows.map(mapTrackRow);
     }
 
     renamePlaylist(id: number, name: string): PlaylistInfo | undefined {

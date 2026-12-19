@@ -77,8 +77,11 @@ curl http://127.0.0.1:6782/api/v1/tracks
     "album": null,
     "duration": 300,
     "bitrate": 998,
+    "sample_rate": 44100,
+    "bits_per_sample": 16,
+    "codec": "FLAC",
+    "lossless": true,
     "mime_type": "audio/x-flac",
-    "lyrics": null,
     "cover_hash": null,
     "created_at": "2026-12-17T23:16:41.436Z"
   }
@@ -111,6 +114,10 @@ curl http://127.0.0.1:6782/api/v1/tracks
 | album | ❌ | string | 专辑；可省略，存 null |
 | duration | ✅ | number | 时长（秒），非负 |
 | bitrate | ✅ | number | 比特率（kbps），非负 |
+| sample_rate | ❌ | integer | 采样率（Hz），正整数，如 `44100`、`96000`；省略存 null |
+| bits_per_sample | ❌ | integer | 采样位深（bit），正整数，如 `16`、`24`；有损格式或省略存 null |
+| codec | ❌ | string | 音频编码名称，如 `FLAC`、`ALAC`、`AAC`、`MP3`（≤ 64 字符）；省略存 null |
+| lossless | ❌ | boolean | 是否无损（`true` / `false` / `1` / `0`）；省略存 null |
 | cover_hash | ❌ | string | 可选，上传时直接绑定已上传封面的内容 hash（须已存在，否则 400）；省略则不绑定，后续可用 PATCH 绑定 |
 
 **请求示例**
