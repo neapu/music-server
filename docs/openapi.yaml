@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: neapu-music-server API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     个人音乐库服务。音频文件以内容 SHA-256 为名存储（内容寻址，无扩展名），
     曲目记录以 hash 为主键；同一文件重复上传时幂等返回已有记录。
@@ -681,13 +681,52 @@ paths:
       operationId: listPlaylists
       responses:
         '200':
-          description: 全部歌单（按 id 排序，含曲目数）
+          description: 全部歌单（按 position 排序，含曲目数）
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/Playlist'
+    put:
+      tags: [Playlists]
+      summary: 调整歌单显示顺序（全量重排）
+      operationId: reorderPlaylists
+      description: |
+        提交全部现有歌单的新顺序（ids 数组），服务端在事务中按数组顺序重写 position。
+        ids 必须与现有歌单集合完全一致（仅顺序不同、无重复），否则返回 400。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+            example:
+              ids: [3, 1, 2]
+      responses:
+        '200':
+          description: 重排成功，返回按新顺序排列的歌单列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Playlist'
+        '400':
+          description: ids 集合与现有歌单不一致 / 格式非法
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: ids must contain exactly the playlists currently existing
 
   /api/v1/playlists/{id}:
     parameters:
@@ -1050,7 +1089,7 @@ components:
 
     Playlist:
       type: object
-      required: [id, name, track_count, created_at]
+      required: [id, name, position, track_count, created_at]
       properties:
         id:
           type: integer
@@ -1058,6 +1097,10 @@ components:
         name:
           type: string
           description: 歌单名（允许重名，以 id 区分）
+        position:
+          type: integer
+          minimum: 1
+          description: 显示顺序（从 1 开始连续编号）
         track_count:
           type: integer
           description: 歌单内曲目数量

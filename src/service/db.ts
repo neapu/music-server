@@ -35,9 +35,12 @@ function createTables(db: DatabaseSync) {
         CREATE TABLE IF NOT EXISTS playlists (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
+            position INTEGER NOT NULL DEFAULT 0,
             created_at DATETIME NOT NULL
         )
     `);
+
+    migratePlaylistsTable(db);
 
     db.exec(`
         CREATE TABLE IF NOT EXISTS playlist_tracks (
@@ -47,6 +50,25 @@ function createTables(db: DatabaseSync) {
             PRIMARY KEY (playlist_id, track_hash)
         )
     `);
+}
+
+function migratePlaylistsTable(db: DatabaseSync) {
+    const columns = db.prepare(`PRAGMA table_info(playlists)`).all() as { name: string }[];
+    if (columns.some((col) => col.name === "position")) {
+        return;
+    }
+
+    db.exec("BEGIN");
+    try {
+        db.exec(`ALTER TABLE playlists ADD COLUMN position INTEGER NOT NULL DEFAULT 0`);
+        const rows = db.prepare(`SELECT id FROM playlists ORDER BY id ASC`).all() as { id: number }[];
+        const update = db.prepare(`UPDATE playlists SET position = ? WHERE id = ?`);
+        rows.forEach((row, index) => update.run(index + 1, row.id));
+        db.exec("COMMIT");
+    } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+    }
 }
 
 export function openDatabase(dbPath: string) {

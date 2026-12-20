@@ -28,7 +28,8 @@
 | GET | `/api/v1/covers/{hash}` | 下载封面（支持 Range / HEAD） |
 | DELETE | `/api/v1/covers/{hash}` | 删除封面（曲目引用自动解绑） |
 | POST | `/api/v1/playlists` | 创建歌单 |
-| GET | `/api/v1/playlists` | 歌单列表（含曲目数） |
+| GET | `/api/v1/playlists` | 歌单列表（按 `position` 排序，含曲目数） |
+| PUT | `/api/v1/playlists` | 调整歌单显示顺序（全量重排） |
 | GET | `/api/v1/playlists/{id}` | 歌单详情（含按顺序排列的曲目） |
 | PATCH | `/api/v1/playlists/{id}` | 歌单改名 |
 | DELETE | `/api/v1/playlists/{id}` | 删除歌单（级联清关联，曲目不受影响） |
@@ -386,7 +387,19 @@ curl -X POST "http://127.0.0.1:6782/api/v1/playlists" \
 
 ### GET /api/v1/playlists — 列表
 
-`200` → `PlaylistInfo[]`（含 `track_count`，按 id 排序）。
+`200` → `PlaylistInfo[]`（含 `position` 与 `track_count`，按 `position` 排序）。
+
+### PUT /api/v1/playlists — 调整显示顺序（全量重排）
+
+body `{"ids": [3, 1, 2]}`：提交全部现有歌单的 `id` 数组（正整数、无重复），服务端在事务中按数组顺序重写 `position`。
+
+```bash
+curl -X PUT "http://127.0.0.1:6782/api/v1/playlists" \
+  -H "Content-Type: application/json" \
+  -d '{"ids": [3, 1, 2]}'
+```
+
+`200` → 重排后的 `PlaylistInfo[]`；`400` `ids` 与现有歌单集合不一致（缺、多、重复或含非法值）。
 
 ### GET /api/v1/playlists/{id} — 详情
 
@@ -457,6 +470,7 @@ curl -X PUT "http://127.0.0.1:6782/api/v1/playlists/<id>/tracks" \
 | --- | --- | --- |
 | id | number | 歌单 id（自增主键） |
 | name | string | 歌单名（允许重名，以 id 区分） |
+| position | number | 显示顺序（从 1 开始连续编号） |
 | track_count | number | 歌单内曲目数量 |
 | created_at | string | 创建时间（UTC ISO 8601） |
 

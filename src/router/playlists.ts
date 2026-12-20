@@ -33,6 +33,22 @@ function parseTrackHashRef(body: unknown): string {
     return hash.trim().toLowerCase();
 }
 
+function parseReorderPlaylistsBody(body: unknown): number[] {
+    if (body === undefined || body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new UploadError(400, "request body must be a JSON object");
+    }
+    const ids = (body as Record<string, unknown>).ids;
+    if (!Array.isArray(ids)) {
+        throw new UploadError(400, "ids is required and must be an array of playlist ids");
+    }
+    for (const item of ids) {
+        if (typeof item !== "number" || !Number.isSafeInteger(item) || item <= 0) {
+            throw new UploadError(400, "ids must all be positive integers");
+        }
+    }
+    return ids;
+}
+
 function parseReorderBody(body: unknown): string[] {
     if (body === undefined || body === null || typeof body !== "object" || Array.isArray(body)) {
         throw new UploadError(400, "request body must be a JSON object");
@@ -67,6 +83,22 @@ export function createPlaylistRouter(playlistService: PlaylistService, trackServ
 
     router.get("/", (req, res) => {
         res.json(playlistService.listPlaylists());
+    });
+
+    router.put("/", (req, res) => {
+        let ids: number[];
+        try {
+            ids = parseReorderPlaylistsBody(req.body);
+        } catch (err) {
+            res.status(400).json({ error: err instanceof Error ? err.message : "Invalid request body" });
+            return;
+        }
+        const result = playlistService.reorderPlaylists(ids);
+        if (result === "mismatch") {
+            res.status(400).json({ error: "ids must contain exactly the playlists currently existing" });
+            return;
+        }
+        res.json(result);
     });
 
     router.get("/:id", (req, res) => {
